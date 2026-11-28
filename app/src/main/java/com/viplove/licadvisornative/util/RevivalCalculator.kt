@@ -116,11 +116,14 @@ object RevivalCalculator {
         Calendar.getInstance().apply { timeInMillis = start; add(Calendar.MONTH, k * months) }.timeInMillis
 
     /**
-     * First unpaid premium (LIC's FUP). Premiums fall due on the DOC schedule, so the recorded last-paid
-     * date is snapped back to the schedule date on or before it: for a backdated policy the first
-     * premium can show a later date (e.g. DOC 28-07-2024, "last paid" 02-09-2024 = the 28-07-2024
-     * premium). The next schedule date is the first unpaid one. Without a DOC, last paid + one period
-     * is used. Null when it cannot be known.
+     * First unpaid premium (LIC's FUP). Premiums fall due on the DOC schedule, so the recorded
+     * last-paid date is matched to the **nearest** schedule date (ties go to the earlier one):
+     *  - a backdated policy's first premium can carry a later date (DOC 28-07-2024, "last paid"
+     *    02-09-2024 = the 28-07-2024 premium);
+     *  - a premium paid a few days early carries an earlier date (QLY DOC 28-05-2026, "last paid"
+     *    22-08-2026 = the 28-08-2026 premium).
+     * The next schedule date is the first unpaid one. Without a DOC, last paid + one period is
+     * used. Null when it cannot be known.
      */
     fun firstUnpaidDue(lastPremiumPaidDate: Long?, mode: String, doc: Long = 0L): Long? {
         val months = modeMonths(mode) ?: return null
@@ -129,7 +132,11 @@ object RevivalCalculator {
         val paidDay = startOfDay(lastPremiumPaidDate)
         var k = 0
         while (startOfDay(scheduleDate(doc, k + 1, months)) <= paidDay) k += 1
-        return scheduleDate(doc, k + 1, months)
+        // scheduleDate(doc, k) is on or before the paid date; scheduleDate(doc, k + 1) is after it.
+        val before = startOfDay(scheduleDate(doc, k, months))
+        val after = startOfDay(scheduleDate(doc, k + 1, months))
+        val paidIndex = if (paidDay >= startOfDay(doc) && after - paidDay < paidDay - before) k + 1 else k
+        return scheduleDate(doc, paidIndex + 1, months)
     }
 
     fun status(

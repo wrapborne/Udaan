@@ -93,6 +93,16 @@ class RevivalCalculatorTest {
     }
 
     @Test
+    fun premiumPaidAFewDaysEarlyCountsForThatDueDate() {
+        // QLY DOC 28-05-2026, recorded last paid 22-08-2026 (paid 6 days before the 28-08 due).
+        // FUP is 28-11-2026, due today: not overdue (the card showed 92 days and 2 premiums before).
+        assertEquals(date(2026, 11, 28), RevivalCalculator.firstUnpaidDue(date(2026, 8, 22), "QLY", date(2026, 5, 28)))
+        assertTrue(RevivalCalculator.status(rates, 10144.0, "QLY", date(2026, 8, 22), date(2026, 11, 28), doc = date(2026, 5, 28)) is RevivalStatus.Normal)
+        // Late payment inside grace still counts for the earlier due: MLY due 10th, paid 22nd.
+        assertEquals(date(2026, 4, 10), RevivalCalculator.firstUnpaidDue(date(2026, 3, 22), "MLY", date(2026, 1, 10)))
+    }
+
+    @Test
     fun monthEndDocStaysOnScheduleDay() {
         // DOC 31-01-2025 monthly, last paid 31-01-2025 -> first unpaid 28-02-2025, then 31-03-2025.
         assertEquals(date(2025, 2, 28), RevivalCalculator.firstUnpaidDue(date(2025, 1, 31), "MLY", date(2025, 1, 31)))
