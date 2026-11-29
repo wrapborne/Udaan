@@ -103,6 +103,13 @@ class RevivalCalculatorTest {
     }
 
     @Test
+    fun monthlyNextDueIsTheFirstUnpaidNotNextMonth() {
+        // MLY DOC 28-09-2026, last paid 28-10-2026, today 29-11-2026: next due is 28-11 (in grace), not 28-12.
+        assertEquals(date(2026, 11, 28), RevivalCalculator.firstUnpaidDue(date(2026, 10, 28), "MLY", date(2026, 9, 28)))
+        assertEquals(1, RevivalCalculator.daysBetween(date(2026, 11, 28), date(2026, 11, 29)))
+    }
+
+    @Test
     fun monthEndDocStaysOnScheduleDay() {
         // DOC 31-01-2025 monthly, last paid 31-01-2025 -> first unpaid 28-02-2025, then 31-03-2025.
         assertEquals(date(2025, 2, 28), RevivalCalculator.firstUnpaidDue(date(2025, 1, 31), "MLY", date(2025, 1, 31)))

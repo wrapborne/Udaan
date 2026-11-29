@@ -211,9 +211,17 @@ fun DetailedPolicyCard(policy: Policy) {
     val lateFee = revival as? RevivalStatus.Late
     val revivalOver = revival as? RevivalStatus.RevivalPeriodOver
     val overdueDays = lateFee?.daysOverdue ?: revivalOver?.daysOverdue
-    val shownDue = (lateFee?.firstUnpaidDue ?: revivalOver?.firstUnpaidDue)
-        ?.let { SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date(it)) } ?: dueDate
-    val showLate = isLate || overdueDays != null
+    // Next premium = first unpaid one on the DOC schedule (from the last paid date). Without a last
+    // paid date we fall back to the next date after today.
+    val dateFormat = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+    val fup = RevivalCalculator.firstUnpaidDue(policy.lastPremiumPaidDate, policy.mode, policy.doc)
+    val daysPastFup = fup?.let { RevivalCalculator.daysBetween(it, System.currentTimeMillis()) }
+    val graceDays = if (RevivalCalculator.modeMonths(policy.mode) == 1) 15 else 30
+    val graceEnd = fup?.let { Calendar.getInstance().apply { timeInMillis = it; add(Calendar.DAY_OF_MONTH, graceDays) }.timeInMillis }
+    val inGrace = daysPastFup != null && daysPastFup > 0 && daysPastFup <= graceDays
+    val shownDue = (lateFee?.firstUnpaidDue ?: revivalOver?.firstUnpaidDue ?: fup)?.let { dateFormat.format(Date(it)) } ?: dueDate
+    val showLate = overdueDays != null || (daysPastFup ?: 0) > graceDays || (fup == null && isLate)
+    val badgeDays = overdueDays ?: daysPastFup?.takeIf { it > graceDays } ?: lateDays
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -263,7 +271,7 @@ fun DetailedPolicyCard(policy: Policy) {
                         }
                     }
                 }
-                PolicyBadge(policy = policy, isLate = showLate, lateDays = overdueDays ?: lateDays)
+                PolicyBadge(policy = policy, isLate = showLate, lateDays = badgeDays)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(Dimens.GutterXs)) {
@@ -281,10 +289,18 @@ fun DetailedPolicyCard(policy: Policy) {
                     color = if (lastPaid != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = if (showLate) "Due: $shownDue  LATE" else "Due: $dueDate",
+                    text = when {
+                        showLate -> "Due: $shownDue  LATE"
+                        inGrace && graceEnd != null -> "Due: $shownDue · in grace till ${dateFormat.format(Date(graceEnd))}"
+                        else -> "Due: $shownDue"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (showLate) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (showLate) FontWeight.SemiBold else FontWeight.Normal
+                    color = when {
+                        showLate -> MaterialTheme.colorScheme.error
+                        inGrace -> BrandWarning
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (showLate || inGrace) FontWeight.SemiBold else FontWeight.Normal
                 )
                 if (policy.enachDate.isNotEmpty()) {
                     Text(
@@ -337,7 +353,7 @@ fun DetailedPolicyCard(policy: Policy) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilledIconButton(
-                        onClick = { sharePolicyOnWhatsApp(context, policy, if (showLate) shownDue else dueDate, lateFee) },
+                        onClick = { sharePolicyOnWhatsApp(context, policy, shownDue, lateFee) },
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = BrandWhatsApp,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -370,7 +386,7 @@ fun DetailedPolicyCard(policy: Policy) {
 private fun PolicyBadge(policy: Policy, isLate: Boolean, lateDays: Int) {
     val badge = when {
         policy.isAnanda -> Triple("ANANDA", BrandGoldSoft, BrandGoldDark)
-        isLate -> Triple("Late ${lateDays.coerceAtLeast(31)}d", BrandDangerBg, BrandDanger)
+        isLate -> Triple("Late ${lateDays.coerceAtLeast(1)}d", BrandDangerBg, BrandDanger)
         policy.isUlip -> Triple("ULIP", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
         else -> null
     }
