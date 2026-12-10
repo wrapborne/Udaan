@@ -253,7 +253,8 @@ class FirebaseApi {
 
     suspend fun getPolicies(agentCode: String? = null): Response<List<ApiPolicy>> {
         val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
-        val all = firestore.collection("policies").get().await().documents.map { it.toApiPolicy() }
+        val snapshots = firestore.collection("policies").get().await().documents
+        val all = snapshots.map { it.toApiPolicy() }
         val filtered = all.filter { policy ->
             when {
                 !agentCode.isNullOrBlank() -> codesMatch(policy.agentCode, agentCode)
@@ -262,7 +263,44 @@ class FirebaseApi {
                 else -> codesMatch(policy.agentCode, current.agencyCode)
             }
         }
+        // A DO's list also removes copies left by older double uploads (details merged into one).
+        if (current.role == "admin" || current.role == "superadmin") {
+            runCatching { removeDuplicatePolicyCopies(snapshots, filtered.map { it.id }.toSet()) }
+        }
         return Response.success(dedupeByPolicyNumber(filtered).sortedByDescending { it.doc ?: 0L })
+    }
+
+    /**
+     * Same policy number saved more than once: keep one document (latest payment, else the
+     * oldest), copy into it any detail only the other copies have, then delete the copies.
+     */
+    private suspend fun removeDuplicatePolicyCopies(snapshots: List<DocumentSnapshot>, visibleIds: Set<String>) {
+        val groups = snapshots
+            .filter { it.id in visibleIds }
+            .groupBy { normalizePolicyNumber(it.getString("policyNumber") ?: it.getString("policy_number")) }
+            .filter { (key, copies) -> key.isNotEmpty() && copies.size > 1 }
+        for (copies in groups.values) {
+            val ordered = copies.sortedWith(
+                compareByDescending<DocumentSnapshot> { it.getLong("lastPremiumPaidDate") ?: 0L }
+                    .thenBy { it.getLong("createdAt") ?: Long.MAX_VALUE }
+            )
+            val keeper = ordered.first()
+            val missing = mutableMapOf<String, Any>()
+            ordered.drop(1).forEach { copy ->
+                copy.data.orEmpty().forEach { (field, value) ->
+                    if (value != null && field !in missing && isBlankValue(keeper.get(field))) missing[field] = value
+                }
+            }
+            if (missing.isNotEmpty()) keeper.reference.set(missing, SetOptions.merge()).await()
+            ordered.drop(1).forEach { it.reference.delete().await() }
+        }
+    }
+
+    private fun isBlankValue(value: Any?): Boolean = when (value) {
+        null -> true
+        is String -> value.isBlank()
+        is Number -> value.toDouble() == 0.0
+        else -> false
     }
 
     /**
