@@ -278,8 +278,13 @@ class AdminViewModel : ViewModel() {
         calculatePremiumTotals()
     }
 
+    // Only one proposal upload at a time: a second tap (or picking the file again while the
+    // first upload runs) used to save the same policies twice.
+    private var policyUploadJob: kotlinx.coroutines.Job? = null
+
     fun processAndUploadFile(uri: Uri, contentResolver: ContentResolver) {
-        viewModelScope.launch {
+        if (policyUploadJob?.isActive == true) return
+        policyUploadJob = viewModelScope.launch {
             val currentAdminId = TokenManager.getUserId() ?: return@launch
             _uiState.update { (it as ProposalsUiState).copy(isLoading = true, error = null) }
             when (val result = FileUploadManager.processProposals(uri, contentResolver, currentAdminId)) {
@@ -311,7 +316,8 @@ class AdminViewModel : ViewModel() {
 
     fun confirmPolicyUpload(overwrite: Boolean) {
         val currentState = _uiState.value as ProposalsUiState
-        viewModelScope.launch {
+        if (policyUploadJob?.isActive == true || currentState.pendingUpload == null) return
+        policyUploadJob = viewModelScope.launch {
             try {
                 val adminId = TokenManager.getUserId() ?: return@launch
                 FileUploadManager.uploadPolicies(currentState.pendingUpload!!, adminId, overwrite, currentState.duplicatePolicies!!)

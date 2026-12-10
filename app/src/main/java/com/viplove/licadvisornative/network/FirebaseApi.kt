@@ -2,6 +2,7 @@ package com.viplove.licadvisornative.network
 
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.ktx.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -261,19 +262,45 @@ class FirebaseApi {
                 else -> codesMatch(policy.agentCode, current.agencyCode)
             }
         }
-        return Response.success(filtered.sortedByDescending { it.doc ?: 0L })
+        return Response.success(dedupeByPolicyNumber(filtered).sortedByDescending { it.doc ?: 0L })
     }
+
+    /**
+     * One card per policy number. An older upload could save the same policy twice (two
+     * uploads running together); keep the copy with the latest payment, else the oldest.
+     */
+    private fun dedupeByPolicyNumber(policies: List<ApiPolicy>): List<ApiPolicy> =
+        policies.groupBy { normalizePolicyNumber(it.policyNumber).ifEmpty { "id:" + it.id } }
+            .values
+            .map { copies ->
+                copies.sortedWith(
+                    compareByDescending<ApiPolicy> { it.lastPremiumPaidDate ?: 0L }
+                        .thenBy { it.createdAt ?: Long.MAX_VALUE }
+                ).first()
+            }
+
+    private fun normalizePolicyNumber(value: String?): String = value.orEmpty().filter { it.isDigit() }
 
     suspend fun batchStorePolicies(request: BatchPoliciesRequest): Response<BatchResult> {
         val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
         val duplicates = mutableListOf<String>()
-        request.policies.chunked(50).forEach { chunk ->
+        // A file can list the same policy twice: store it once (the last row wins).
+        val uniquePolicies = request.policies
+            .associateBy { normalizePolicyNumber(it.policyNumber).ifEmpty { it.policyNumber } }
+            .values
+            .toList()
+        uniquePolicies.chunked(50).forEach { chunk ->
             chunk.forEach { payload ->
                 val existing = findPolicyDocumentByNumber(payload.policyNumber)
                 if (existing != null && !request.overwrite) {
                     duplicates += payload.policyNumber
                 } else {
-                    val target = existing ?: firestore.collection("policies").document()
+                    // New policies get the policy number as their document id, so two uploads
+                    // running at the same time write the same document instead of two copies.
+                    val newId = normalizePolicyNumber(payload.policyNumber)
+                    val target = existing
+                        ?: if (newId.isNotEmpty()) firestore.collection("policies").document(newId)
+                        else firestore.collection("policies").document()
                     target.set(
                         mapOf(
                             "proposalNumber" to payload.proposalNumber,
@@ -297,7 +324,7 @@ class FirebaseApi {
                 }
             }
         }
-        return Response.success(BatchResult(inserted = request.policies.size - duplicates.size, duplicates = duplicates))
+        return Response.success(BatchResult(inserted = uniquePolicies.size - duplicates.size, duplicates = duplicates))
     }
 
     suspend fun checkPolicyDuplicates(request: CheckDuplicatesRequest): Response<DuplicatesResponse> {
@@ -863,11 +890,18 @@ class FirebaseApi {
         it.getString(field).equals(value, ignoreCase = true)
     }?.reference
 
-    private suspend fun findPolicyDocumentByNumber(policyNumber: String) =
-        firestore.collection("policies").get().await().documents.firstOrNull {
+    private suspend fun findPolicyDocumentByNumber(policyNumber: String): DocumentReference? {
+        val key = normalizePolicyNumber(policyNumber)
+        if (key.isNotEmpty()) {
+            val byId = firestore.collection("policies").document(key).get().await()
+            if (byId.exists()) return byId.reference
+        }
+        return firestore.collection("policies").get().await().documents.firstOrNull {
             it.getString("policyNumber").equals(policyNumber, ignoreCase = true) ||
-                it.getString("policy_number").equals(policyNumber, ignoreCase = true)
+                it.getString("policy_number").equals(policyNumber, ignoreCase = true) ||
+                (key.isNotEmpty() && normalizePolicyNumber(it.getString("policyNumber") ?: it.getString("policy_number")) == key)
         }?.reference
+    }
 
     private suspend fun findPaidPaymentForDue(
         agentCode: String,
