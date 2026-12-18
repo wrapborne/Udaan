@@ -259,7 +259,7 @@ fun NonMedicalCheckerScreen(
 }
 
 /** Shows typed digits "14031996" as "14-03-1996". */
-private object DateDashes : VisualTransformation {
+internal object DateDashes : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val digits = text.text
         val out = buildString {

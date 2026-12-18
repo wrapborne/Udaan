@@ -11,5 +11,7 @@ data class User(
     var adminId: String = "",
     var agencyCode: String = "",
     var doCode: String = "",
-    var startDate: Long? = null
+    var startDate: Long? = null,
+    var doAttachedSince: Long? = null,
+    var previousAdminId: String = ""
 )

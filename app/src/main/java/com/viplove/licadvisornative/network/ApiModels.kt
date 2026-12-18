@@ -78,7 +78,10 @@ data class ApiUser(
     @SerializedName("do_code") val doCode: String?,
     @SerializedName("admin_id") val adminId: String?,
     @SerializedName("profile_picture_path") val profilePicturePath: String?,
-    @SerializedName("start_date") val startDate: String?
+    @SerializedName("start_date") val startDate: String?,
+    // Agent moved from another DO: the date the current DO took over, and the previous DO.
+    @SerializedName("do_attached_since") val doAttachedSince: Long? = null,
+    @SerializedName("previous_admin_id") val previousAdminId: String? = null
 )
 
 // ── Policy DTOs ──
@@ -100,7 +103,8 @@ data class ApiPolicy(
     @SerializedName("is_ananda") val isAnanda: Boolean,
     @SerializedName("last_premium_paid_date") val lastPremiumPaidDate: Long?,
     @SerializedName("is_ulip") val isUlip: Boolean = false,
-    @SerializedName("created_at") val createdAt: Long? = null
+    @SerializedName("created_at") val createdAt: Long? = null,
+    @SerializedName("created_by") val createdBy: String? = null
 )
 
 data class BatchPoliciesRequest(
@@ -276,4 +280,14 @@ data class UploadResponse(
 
 data class MessageResponse(
     val message: String
+)
+
+/** A first-year instalment of a moved agent's previous-DO policy, paid after the move. */
+data class MovedAgentPremiumRow(
+    val agentCode: String,
+    val agentName: String,
+    val attachedSince: Long,
+    val policyNumber: String,
+    val premium: Double,
+    val paidDate: Long
 )

@@ -864,6 +864,7 @@ fun PremiumSummaryTab(adminViewModel: AdminViewModel) {
             )
         }
         Spacer(modifier = Modifier.height(16.dp))
+        MovedAgentPremiumCard(summaryState.movedAgentPremium, summaryState.selectedMonth)
 
         when {
             summaryState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -1955,6 +1956,48 @@ fun AgentPeriodComparisonCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/**
+ * First-year premium this DO gets from agents who moved to him: first-year instalments of their
+ * previous DO's policies, paid after the move. Shown apart from LIC's own premium statement.
+ */
+@Composable
+fun MovedAgentPremiumCard(rows: List<com.viplove.licadvisornative.network.MovedAgentPremiumRow>, selectedMonth: String) {
+    if (rows.isEmpty()) return
+    val monthFormat = remember { java.text.SimpleDateFormat("MM/yyyy", java.util.Locale.US) }
+    val dateFormat = remember { java.text.SimpleDateFormat("dd-MM-yyyy", java.util.Locale.US) }
+    val inMonth = if (selectedMonth == "All") rows else rows.filter { monthFormat.format(it.paidDate) == selectedMonth }
+    val byAgent = rows.groupBy { it.agentCode }
+    Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Agents who moved to you · first year premium", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                "First-year instalments of their previous DO's policies, paid after they joined you. Worked out from commission bills; not part of LIC's statement below.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            byAgent.forEach { (code, agentRows) ->
+                val monthTotal = inMonth.filter { it.agentCode == code }.sumOf { it.premium }
+                val sinceTotal = agentRows.sumOf { it.premium }
+                val first = agentRows.first()
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(first.agentName.ifBlank { code }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("$code · since ${dateFormat.format(first.attachedSince)} · total ₹${String.format("%,.0f", sinceTotal)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("₹${String.format("%,.0f", monthTotal)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(if (selectedMonth == "All") "Total" else "Total for $selectedMonth", fontWeight = FontWeight.SemiBold)
+                Text("₹${String.format("%,.0f", inMonth.sumOf { it.premium })}", fontWeight = FontWeight.Bold)
             }
         }
     }

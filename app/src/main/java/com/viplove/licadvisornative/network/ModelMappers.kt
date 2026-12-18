@@ -19,7 +19,9 @@ fun ApiUser.toUser(): User {
         adminId = adminId ?: "",
         agencyCode = agencyCode ?: "",
         doCode = doCode ?: "",
-        startDate = startDate?.let { parseTimestamp(it) }
+        startDate = startDate?.let { parseTimestamp(it) },
+        doAttachedSince = doAttachedSince,
+        previousAdminId = previousAdminId ?: ""
     )
 }
 

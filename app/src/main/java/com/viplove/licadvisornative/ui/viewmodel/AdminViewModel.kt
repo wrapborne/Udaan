@@ -99,7 +99,9 @@ class AdminViewModel : ViewModel() {
         val pendingSummaryUpload: List<PremiumSummary>? = null,
         val duplicateSummaries: List<String>? = null,
         val summarySortOption: SummarySortOption = SummarySortOption.CODE,
-        val summarySortOrder: SortOrder = SortOrder.ASC
+        val summarySortOrder: SortOrder = SortOrder.ASC,
+        /** First-year instalments of moved agents' previous-DO policies, paid after the move. */
+        val movedAgentPremium: List<com.viplove.licadvisornative.network.MovedAgentPremiumRow> = emptyList()
     )
 
     private val _leadsUiState = MutableStateFlow<LeadsUiState>(LeadsUiState.Loading)
@@ -449,7 +451,19 @@ class AdminViewModel : ViewModel() {
         _analyticsUiState.value = AnalyticsUiState.Success(planCounts, agentPerformance)
     }
 
+    private fun fetchMovedAgentPremium() {
+        viewModelScope.launch {
+            try {
+                val rows = api.getMovedAgentFirstYearPremium().body() ?: emptyList()
+                _premiumSummaryUiState.update { it.copy(movedAgentPremium = rows) }
+            } catch (_: Exception) {
+                // The card just stays empty.
+            }
+        }
+    }
+
     private fun fetchPremiumSummaries() {
+        fetchMovedAgentPremium()
         viewModelScope.launch {
             _premiumSummaryUiState.update { it.copy(isLoading = true) }
             try {

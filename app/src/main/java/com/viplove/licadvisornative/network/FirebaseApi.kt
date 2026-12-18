@@ -1,5 +1,6 @@
 package com.viplove.licadvisornative.network
 
+import com.viplove.licadvisornative.util.DoTransferRules
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.ktx.auth
 import com.google.firebase.firestore.DocumentReference
@@ -192,6 +193,98 @@ class FirebaseApi {
         return Response.success(agents.sortedBy { it.name.lowercase() })
     }
 
+    /** Superadmin: every advisor, to attach them to a DO. */
+    suspend fun getAllAdvisors(): Response<List<ApiUser>> {
+        val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
+        if (current.role != "superadmin") return errorResponse(403, "Only the superadmin can see all advisors.")
+        val advisors = firestore.collection("users").get().await().documents
+            .map { it.toApiUser() }
+            .filter { it.role == "advisor" }
+            .sortedBy { it.name.lowercase() }
+        return Response.success(advisors)
+    }
+
+    /**
+     * Superadmin: attach an advisor to a DO from [attachedSince]. Policies with DOC before that
+     * date (unless the DO uploaded them) stay with the previous DO and only the agent sees them.
+     */
+    suspend fun updateAgentDo(
+        agentId: String,
+        adminId: String,
+        attachedSince: Long?,
+        previousAdminId: String?
+    ): Response<ApiUser> {
+        val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
+        if (current.role != "superadmin") return errorResponse(403, "Only the superadmin can change an agent's DO.")
+        val ref = firestore.collection("users").document(agentId)
+        ref.set(
+            mapOf(
+                "adminId" to adminId,
+                "doAttachedSince" to attachedSince,
+                "previousAdminId" to previousAdminId.orEmpty()
+            ),
+            SetOptions.merge()
+        ).await()
+        return Response.success(ref.get().await().toApiUser())
+    }
+
+    /**
+     * First-year premium the DO gets from his moved agents' previous-DO policies: instalments
+     * due in the policy's first year and paid (adjusted by LIC) after the agent joined him.
+     */
+    suspend fun getMovedAgentFirstYearPremium(): Response<List<MovedAgentPremiumRow>> {
+        val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
+        if (current.role != "admin") return Response.success(emptyList())
+        val movedAgents = movedAgentsOf(current.id)
+        if (movedAgents.isEmpty()) return Response.success(emptyList())
+        val policies = firestore.collection("policies").get().await().documents.map { it.toApiPolicy() }
+        val rows = mutableListOf<MovedAgentPremiumRow>()
+        for (agent in movedAgents) {
+            val previousPolicies = policies
+                .filter { codesMatch(it.agentCode, agent.agencyCode) && isPreviousDoPolicy(it, listOf(agent), current.id) }
+                .associateBy { normalizePolicyNumber(it.policyNumber) }
+            if (previousPolicies.isEmpty()) continue
+            val payments = firestore.collection("premium_payment_history")
+                .whereEqualTo("agentCode", appStoredAgentCode(agent.agencyCode))
+                .get().await().documents
+            payments.forEach { payment ->
+                if (payment.getString("status") != "PAID") return@forEach
+                val premium = payment.getDouble("premium") ?: payment.getLong("premium")?.toDouble() ?: 0.0
+                if (premium <= 0.0) return@forEach
+                val policy = previousPolicies[normalizePolicyNumber(payment.getString("policyNumber"))] ?: return@forEach
+                val dueDate = payment.getString("dueDate")?.let { parseDateMillis(it) }
+                val paidDate = payment.getString("adjustmentDate")?.let { parseDateMillis(it) }
+                if (!DoTransferRules.countsForNewDoFirstYear(policy.doc, dueDate, paidDate, agent.doAttachedSince)) return@forEach
+                rows += MovedAgentPremiumRow(
+                    agentCode = agent.agencyCode.orEmpty(),
+                    agentName = agent.name,
+                    attachedSince = agent.doAttachedSince ?: 0L,
+                    policyNumber = policy.policyNumber,
+                    premium = premium,
+                    paidDate = paidDate ?: 0L
+                )
+            }
+        }
+        return Response.success(rows)
+    }
+
+    private suspend fun movedAgentsOf(adminId: String): List<ApiUser> =
+        firestore.collection("users").get().await().documents
+            .map { it.toApiUser() }
+            .filter { it.role == "advisor" && it.adminId == adminId && it.doAttachedSince != null }
+
+    private fun isPreviousDoPolicy(policy: ApiPolicy, movedAgents: List<ApiUser>, currentAdminId: String): Boolean {
+        val agent = movedAgents.firstOrNull { codesMatch(it.agencyCode, policy.agentCode) } ?: return false
+        return DoTransferRules.isPreviousDoPolicy(
+            attachedSince = agent.doAttachedSince,
+            currentAdminId = currentAdminId,
+            policyAdminId = policy.adminId,
+            createdBy = policy.createdBy,
+            proposalNumber = policy.proposalNumber,
+            doc = policy.doc
+        )
+    }
+
     suspend fun getAllAdmins(): Response<List<ApiUser>> {
         val admins = firestore.collection("users").get().await().documents
             .map { it.toApiUser() }
@@ -255,11 +348,13 @@ class FirebaseApi {
         val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
         val snapshots = firestore.collection("policies").get().await().documents
         val all = snapshots.map { it.toApiPolicy() }
+        // Agents who moved to this DO: their previous DO's policies are shown only to the agent.
+        val movedAgents = if (current.role == "admin") movedAgentsOf(current.id) else emptyList()
         val filtered = all.filter { policy ->
             when {
                 !agentCode.isNullOrBlank() -> codesMatch(policy.agentCode, agentCode)
                 current.role == "superadmin" -> true
-                current.role == "admin" -> policy.adminId == current.id
+                current.role == "admin" -> policy.adminId == current.id && !isPreviousDoPolicy(policy, movedAgents, current.id)
                 else -> codesMatch(policy.agentCode, current.agencyCode)
             }
         }
@@ -355,7 +450,8 @@ class FirebaseApi {
                             "agentName" to payload.agentName.orEmpty(),
                             "isAnanda" to payload.isAnanda,
                             "isUlip" to payload.isUlip,
-                            "createdAt" to (payload.createdAt ?: System.currentTimeMillis())
+                            "createdAt" to (payload.createdAt ?: System.currentTimeMillis()),
+                            "createdBy" to DoTransferRules.CREATED_BY_PROPOSAL_UPLOAD
                         ),
                         SetOptions.merge()
                     ).await()
@@ -1131,7 +1227,9 @@ class FirebaseApi {
             profilePicturePath = getString("profilePictureUrl")
                 ?: getString("profile_picture_url")
                 ?: getString("profile_picture_path"),
-            startDate = (get("startDate") ?: get("start_date"))?.toString()
+            startDate = (get("startDate") ?: get("start_date"))?.toString(),
+            doAttachedSince = getLong("doAttachedSince"),
+            previousAdminId = getString("previousAdminId")
         )
     }
 
@@ -1196,7 +1294,8 @@ class FirebaseApi {
             lastPremiumPaidDate = getLong("lastPremiumPaidDate") ?: getLong("last_premium_paid_date"),
             isUlip = getBoolean("isUlip") ?: getBoolean("is_ulip")
                 ?: com.viplove.licadvisornative.util.UlipPlanDetector.isUlipPlan(getString("plan")),
-            createdAt = getLong("createdAt") ?: getLong("created_at")
+            createdAt = getLong("createdAt") ?: getLong("created_at"),
+            createdBy = getString("createdBy")
         )
     }
 

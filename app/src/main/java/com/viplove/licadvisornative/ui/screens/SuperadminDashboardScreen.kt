@@ -37,7 +37,7 @@ fun SuperadminDashboardScreen(
     val currentUser by superadminViewModel.currentUser.collectAsState()
     var selectedTabIndex by remember { mutableStateOf(0) }
     // --- UPDATED: Added "Forms" and "Circulars" tabs ---
-    val tabs = listOf("Admin Management", "Graphics", "ULIP Plans", "Forms", "Circulars")
+    val tabs = listOf("Admin Management", "Agents", "Graphics", "ULIP Plans", "Forms", "Circulars")
 
     AppScaffold(
         title = "LIC Udaan · Superadmin",
@@ -66,16 +66,17 @@ fun SuperadminDashboardScreen(
             // --- UPDATED: 'when' block to show new screen ---
             when (selectedTabIndex) {
                 0 -> AdminManagementTab(uiState, superadminViewModel)
-                1 -> GraphicsManagementScreen()
-                2 -> UlipPlanManagementScreen() // New screen for managing ULIPs
-                3 -> {
+                1 -> AgentDoTab(superadminViewModel)
+                2 -> GraphicsManagementScreen()
+                3 -> UlipPlanManagementScreen() // New screen for managing ULIPs
+                4 -> {
                     FormsScreen(
                         userRole = "superadmin",
                         userEmail = currentUser?.email ?: "",
                         userName = currentUser?.name ?: ""
                     )
                 }
-                4 -> {
+                5 -> {
                     CircularsScreen(
                         userRole = "superadmin",
                         userEmail = currentUser?.email ?: "",
