@@ -223,6 +223,26 @@ class AdminViewModel : ViewModel() {
         }
     }
 
+    /** Approve a new advisor with their agency date, and the date they joined (attached agent). */
+    fun approveAgentWithDates(agentUid: String, agencyDate: Long?, attachedSince: Long?) {
+        viewModelScope.launch {
+            try {
+                api.updateAgentDates(agentUid, agencyDate, attachedSince)
+                api.approveUser(agentUid)
+            } catch (_: Exception) {}
+            fetchMyAgents {}
+            refreshData()
+        }
+    }
+
+    fun updateAgentDates(agentUid: String, agencyDate: Long?, attachedSince: Long?) {
+        viewModelScope.launch {
+            try { api.updateAgentDates(agentUid, agencyDate, attachedSince) } catch (_: Exception) {}
+            fetchMyAgents {}
+            refreshData()
+        }
+    }
+
     fun deleteAgent(agentUid: String) {
         viewModelScope.launch {
             try { api.deleteUser(agentUid); fetchMyAgents {} } catch (_: Exception) {}

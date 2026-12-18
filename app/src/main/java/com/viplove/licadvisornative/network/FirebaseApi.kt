@@ -193,6 +193,23 @@ class FirebaseApi {
         return Response.success(agents.sortedBy { it.name.lowercase() })
     }
 
+    /**
+     * DO (for his own advisors) or superadmin: the agency date, and for an agent who came from
+     * another DO, the date he joined this DO (null = fresh agent, all policies are the DO's).
+     */
+    suspend fun updateAgentDates(agentId: String, agencyDate: Long?, attachedSince: Long?): Response<ApiUser> {
+        val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")
+        val ref = firestore.collection("users").document(agentId)
+        val agent = ref.get().await()
+        if (!agent.exists()) return errorResponse(404, "Advisor not found.")
+        val agentAdminId = agent.getString("adminId") ?: agent.getString("admin_id")
+        if (current.role != "superadmin" && !(current.role == "admin" && agentAdminId == current.id)) {
+            return errorResponse(403, "You can change dates only for your own advisors.")
+        }
+        ref.set(mapOf("startDate" to agencyDate, "doAttachedSince" to attachedSince), SetOptions.merge()).await()
+        return Response.success(ref.get().await().toApiUser())
+    }
+
     /** Superadmin: every advisor, to attach them to a DO. */
     suspend fun getAllAdvisors(): Response<List<ApiUser>> {
         val current = currentUserProfile() ?: return errorResponse(401, "Not authenticated.")

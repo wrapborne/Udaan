@@ -1,6 +1,8 @@
 
 package com.viplove.licadvisornative.ui.screens
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.BorderStroke
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -962,9 +964,9 @@ fun AdvisorManagementTab(adminViewModel: AdminViewModel) {
                 is AdminViewModel.AgentListUiState.Success -> {
                     AgentList(
                         agents = state.agents,
-                        onApproveClick = { adminViewModel.approveAgent(it) },
+                        onApproveClick = { uid, agency, attached -> adminViewModel.approveAgentWithDates(uid, agency, attached) },
                         onDeleteClick = { adminViewModel.deleteAgent(it) },
-                        onSaveClick = { uid, date -> adminViewModel.updateAgentStartDate(uid, date) }
+                        onSaveClick = { uid, agency, attached -> adminViewModel.updateAgentDates(uid, agency, attached) }
                     )
                 }
             }
@@ -1042,9 +1044,9 @@ private fun MetricRow(label: String, value: String) {
 @Composable
 fun AgentList(
     agents: List<User>,
-    onApproveClick: (String) -> Unit,
+    onApproveClick: (uid: String, agencyDate: Long?, attachedSince: Long?) -> Unit,
     onDeleteClick: (String) -> Unit,
-    onSaveClick: (String, Long) -> Unit
+    onSaveClick: (uid: String, agencyDate: Long?, attachedSince: Long?) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Dimens.GutterLg)) {
         SectionCard(title = "Pending Advisor Registrations") {
@@ -1056,7 +1058,7 @@ fun AgentList(
                 )
             } else {
                 agents.filter { !it.isApproved }.forEach { agent ->
-                    AgentCard(user = agent, onApproveClick = onApproveClick, onDeleteClick = {}, onSaveClick = { _, _ -> })
+                    AgentCard(user = agent, onApproveClick = onApproveClick, onDeleteClick = {}, onSaveClick = { _, _, _ -> })
                 }
             }
         }
@@ -1070,7 +1072,7 @@ fun AgentList(
                 )
             } else {
                 agents.filter { it.isApproved }.forEach { agent ->
-                    AgentCard(user = agent, onApproveClick = {}, onDeleteClick = onDeleteClick, onSaveClick = onSaveClick)
+                    AgentCard(user = agent, onApproveClick = { _, _, _ -> }, onDeleteClick = onDeleteClick, onSaveClick = onSaveClick)
                 }
             }
         }
@@ -1121,18 +1123,16 @@ fun AdminProfileCard(admin: User, onSaveClick: (String, Long) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentCard(
     user: User,
-    onApproveClick: (String) -> Unit,
+    onApproveClick: (uid: String, agencyDate: Long?, attachedSince: Long?) -> Unit,
     onDeleteClick: (String) -> Unit,
-    onSaveClick: (String, Long) -> Unit
+    onSaveClick: (uid: String, agencyDate: Long?, attachedSince: Long?) -> Unit
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var selectedStartDate by remember { mutableStateOf(user.startDate) }
-    val hasChanges = selectedStartDate != user.startDate
+    var showDatesDialog by remember { mutableStateOf(false) }
+    val dayFormat = remember { SimpleDateFormat("dd-MM-yyyy", Locale.US) }
 
     SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(Dimens.GutterSm)) {
@@ -1146,7 +1146,7 @@ fun AgentCard(
                     Text(text = user.email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!user.isApproved) {
-                    Button(onClick = { onApproveClick(user.uid) }) { Text("Approve") }
+                    Button(onClick = { showDatesDialog = true }) { Text("Approve") }
                 } else {
                     IconButton(onClick = { showDeleteDialog = true }) {
                         Icon(Icons.Default.Delete, "Delete Advisor", tint = MaterialTheme.colorScheme.error)
@@ -1161,22 +1161,24 @@ fun AgentCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedButton(onClick = { showDatePicker = true }) {
-                    val dateText = selectedStartDate?.let {
-                        SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date(it))
-                    } ?: "Set Start Date"
-                    Text(dateText)
-                }
-                if (hasChanges) {
-                    Button(
-                        onClick = { selectedStartDate?.let { onSaveClick(user.uid, it) } },
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text("Save Changes")
-                    }
-                }
+                val agency = user.startDate?.let { "Agency: ${dayFormat.format(Date(it))}" } ?: "Agency date not set"
+                val kind = user.doAttachedSince?.let { "Attached agent, with you since ${dayFormat.format(Date(it))}" } ?: "Fresh agent"
+                Text("$agency · $kind", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { showDatesDialog = true }, modifier = Modifier.align(Alignment.End)) { Text("Edit dates") }
             }
         }
+    }
+
+    if (showDatesDialog) {
+        AgentDatesDialog(
+            user = user,
+            confirmLabel = if (user.isApproved) "Save" else "Approve",
+            onDismiss = { showDatesDialog = false },
+            onConfirm = { agency, attached ->
+                showDatesDialog = false
+                if (user.isApproved) onSaveClick(user.uid, agency, attached) else onApproveClick(user.uid, agency, attached)
+            }
+        )
     }
 
     if (showDeleteDialog) {
@@ -1202,20 +1204,97 @@ fun AgentCard(
             }
         )
     }
+}
 
-    if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = selectedStartDate)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    selectedStartDate = datePickerState.selectedDateMillis
-                    showDatePicker = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
-        ) {
-            DatePicker(state = datePickerState)
+/**
+ * Fresh agent: only the agency date. Attached agent (came from another DO): the agency date and
+ * the date he joined this DO; his older policies then stay with the previous DO.
+ */
+@Composable
+fun AgentDatesDialog(
+    user: User,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (agencyDate: Long?, attachedSince: Long?) -> Unit
+) {
+    val digitsFormat = remember { SimpleDateFormat("ddMMyyyy", Locale.US).apply { isLenient = false } }
+    val dayFormat = remember { SimpleDateFormat("dd-MM-yyyy", Locale.US) }
+    fun toDigits(millis: Long?) = millis?.let { digitsFormat.format(Date(it)) } ?: ""
+    fun parse(digits: String): Long? =
+        if (digits.length != 8) null else try { digitsFormat.parse(digits)?.time } catch (_: Exception) { null }
+
+    var attached by remember { mutableStateOf(user.doAttachedSince != null) }
+    var agencyDigits by remember { mutableStateOf(toDigits(user.startDate)) }
+    var attachDigits by remember { mutableStateOf(toDigits(user.doAttachedSince)) }
+    val agencyDate = parse(agencyDigits)
+    val attachDate = parse(attachDigits)
+    val agencyError = agencyDigits.isNotEmpty() && agencyDate == null
+    val attachError = attached && attachDigits.isNotEmpty() && attachDate == null
+    val canSave = !agencyError && (!attached || attachDate != null)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (user.isApproved) user.name else "Approve ${user.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(user.agencyCode.ifBlank { user.email }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Is agent ka DO pehle koi aur tha?", fontWeight = FontWeight.SemiBold)
+                AgentKindOption("Fresh agent", "Agency abhi mere saath shuru hui", selected = !attached) { attached = false }
+                AgentKindOption("Attached agent", "Pehle kisi aur DO ke saath tha", selected = attached) { attached = true }
+                OutlinedTextField(
+                    value = agencyDigits,
+                    onValueChange = { agencyDigits = it.filter(Char::isDigit).take(8) },
+                    label = { Text("Agency date (DD-MM-YYYY)") },
+                    visualTransformation = DateDashes,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = agencyError,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (attached) {
+                    OutlinedTextField(
+                        value = attachDigits,
+                        onValueChange = { attachDigits = it.filter(Char::isDigit).take(8) },
+                        label = { Text("Mere saath attach hone ki date") },
+                        visualTransformation = DateDashes,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = attachError,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    when {
+                        !attached -> "Agent ki saari policies aapko dikhengi."
+                        attachDate != null -> "${dayFormat.format(Date(attachDate))} se pehle ke DOC wali policies sirf agent ko dikhengi. Jo policies aap proposal file se upload karenge, wo hamesha aapki. Pehle saal ki jo kisht is date ke baad jama hogi, wo aapke FY premium card me judegi."
+                        else -> "Attach hone ki date daaliye."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(enabled = canSave, onClick = { onConfirm(agencyDate, if (attached) attachDate else null) }) { Text(confirmLabel) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgentKindOption(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    OutlinedCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = selected, onClick = onClick)
+            Column {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
